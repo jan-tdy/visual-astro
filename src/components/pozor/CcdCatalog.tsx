@@ -1,4 +1,11 @@
 import { useMemo, useState } from "react";
+import {
+  DndContext, DragOverlay, PointerSensor, KeyboardSensor,
+  closestCenter, useSensor, useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -14,7 +21,7 @@ import { Download, GripVertical, Loader2, Pencil, Plus, Trash2, Upload } from "l
 import { useI18n } from "@/hooks/useI18n";
 import { useSubscription } from "@/hooks/useSubscription";
 import { formatDMS, formatHMS } from "@/lib/pozor";
-import { CcdTarget, downloadText, sortTargets } from "./shared";
+import { CcdTarget, computeReorder, downloadText, sortTargets } from "./shared";
 
 /** Accepts "7.19056", "07 11 26.0" or "07h11m26.0s" → hours. */
 export function parseSexagesimal(raw: string): number | null {
@@ -60,8 +67,11 @@ export function CcdCatalog({
   const [decText, setDecText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<CcdTarget | null>(null);
   const [busy, setBusy] = useState(false);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   /**
    * The active catalog may be the shared default (not owned by this user). Any write
@@ -195,42 +205,10 @@ export function CcdCatalog({
     setConfirmDelete(null);
   };
 
-  /**
-   * Drop `activeId` where `overId` currently sits. Reordering happens within the
-   * *displayed* (filtered) rows — otherwise an active search would let you drop a row
-   * next to one you can't see — but every target in the full catalog then gets a fresh,
-   * strictly increasing sort_order (10, 20, 30…). A plain swap of the two dragged rows'
-   * sort_order values used to be a no-op whenever they (or any other pair in the
-   * catalog) already shared a value, which is common for older rows that predate
-   * per-row ordering — the drag would visibly do nothing.
-   */
-  const reorder = async (activeId: string, overId: string) => {
-    if (!isOwnCatalog || activeId === overId) return;
-    const full = sortTargets(targets);
-    const filteredIds = new Set(filtered.map((t) => t.id));
-    const fullIdxOfFiltered: number[] = [];
-    full.forEach((t, i) => {
-      if (filteredIds.has(t.id)) fullIdxOfFiltered.push(i);
-    });
-
-    const activeIdx = filtered.findIndex((t) => t.id === activeId);
-    const overIdx = filtered.findIndex((t) => t.id === overId);
-    if (activeIdx < 0 || overIdx < 0) return;
-
-    const reorderedFiltered = filtered.slice();
-    const [moved] = reorderedFiltered.splice(activeIdx, 1);
-    reorderedFiltered.splice(overIdx, 0, moved);
-
-    const newFull = full.slice();
-    fullIdxOfFiltered.forEach((fullIdx, i) => {
-      newFull[fullIdx] = reorderedFiltered[i];
-    });
-
-    const updates = newFull
-      .map((t, i) => ({ id: t.id, sort_order: (i + 1) * 10 }))
-      .filter((u) => u.sort_order !== full.find((t) => t.id === u.id)?.sort_order);
+  const persistReorder = async (dragActiveId: string, overId: string) => {
+    if (!isOwnCatalog) return;
+    const updates = computeReorder(sortTargets(targets), filtered, dragActiveId, overId);
     if (!updates.length) return;
-
     const results = await Promise.all(
       updates.map((u) => supabase.from("ccd_targets").update({ sort_order: u.sort_order }).eq("id", u.id)),
     );
@@ -239,12 +217,10 @@ export function CcdCatalog({
     reload();
   };
 
-  const handleDrop = (overId: string) => {
-    const activeId = draggingId;
-    setDraggingId(null);
-    setDragOverId(null);
-    if (!activeId) return;
-    reorder(activeId, overId);
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    setActiveId(null);
+    if (over && active.id !== over.id) persistReorder(String(active.id), String(over.id));
   };
 
   const exportJson = () => {
@@ -334,92 +310,51 @@ export function CcdCatalog({
         <p className="text-sm text-muted-foreground py-6 text-center">{t("pozor.cat.empty")}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-xs uppercase text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className="w-6 py-2" />
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.name")}</th>
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.const")}</th>
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.ra")}</th>
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.dec")}</th>
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.epoch")}</th>
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.period")}</th>
-                <th className="text-left py-2 pr-2">{t("pozor.cat.col.filters")}</th>
-                <th className="text-right py-2">{t("pozor.cat.col.actions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((x) => (
-                <tr
-                  key={x.id}
-                  className={`border-b border-border/50 ${dragOverId === x.id ? "bg-secondary/40" : ""} ${draggingId === x.id ? "opacity-50" : ""}`}
-                  onDragOver={(e) => {
-                    if (!isOwnCatalog || !draggingId) return;
-                    e.preventDefault();
-                  }}
-                  onDragEnter={() => {
-                    if (!isOwnCatalog || !draggingId || draggingId === x.id) return;
-                    setDragOverId(x.id);
-                  }}
-                  onDrop={(e) => {
-                    if (!isOwnCatalog || !draggingId) return;
-                    e.preventDefault();
-                    handleDrop(x.id);
-                  }}
-                >
-                  <td className="py-1.5 pl-2">
-                    <span
-                      draggable={isOwnCatalog}
-                      onDragStart={(e) => {
-                        setDraggingId(x.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", x.id);
-                      }}
-                      onDragEnd={() => {
-                        setDraggingId(null);
-                        setDragOverId(null);
-                      }}
-                      className={
-                        isOwnCatalog
-                          ? "cursor-grab text-muted-foreground inline-flex active:cursor-grabbing"
-                          : "text-muted-foreground/40 inline-flex cursor-not-allowed"
-                      }
-                      title={isOwnCatalog ? t("pozor.cat.drag") : t("pozor.catalog.sharedHint")}
-                    >
-                      <GripVertical className="h-4 w-4" />
-                    </span>
-                  </td>
-                  <td className="py-1.5 pr-2 font-medium">{x.name}</td>
-                  <td className="py-1.5 pr-2 text-muted-foreground">{x.constellation}</td>
-                  <td className="py-1.5 pr-2 tabular-nums">{formatHMS(x.ra_hours)}</td>
-                  <td className="py-1.5 pr-2 tabular-nums">{formatDMS(x.dec_deg)}</td>
-                  <td className="py-1.5 pr-2 tabular-nums">{num(x.epoch_jd)}</td>
-                  <td className="py-1.5 pr-2 tabular-nums">{num(x.period_days, 6)}</td>
-                  <td className="py-1.5 pr-2 text-muted-foreground">{x.filters ?? "—"}</td>
-                  <td className="py-1.5 text-right whitespace-nowrap">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => openEdit(x)}
-                      disabled={!isOwnCatalog}
-                      title={isOwnCatalog ? t("pozor.cat.edit") : t("pozor.catalog.sharedHint")}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setConfirmDelete(x)}
-                      disabled={!isOwnCatalog}
-                      title={isOwnCatalog ? t("pozor.cat.delete") : t("pozor.catalog.sharedHint")}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </td>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={(e) => setActiveId(String(e.active.id))}
+            onDragEnd={handleDragEnd}
+            onDragCancel={() => setActiveId(null)}
+          >
+            <table className="w-full text-sm">
+              <thead className="text-xs uppercase text-muted-foreground">
+                <tr className="border-b border-border">
+                  <th className="w-6 py-2" />
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.name")}</th>
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.const")}</th>
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.ra")}</th>
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.dec")}</th>
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.epoch")}</th>
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.period")}</th>
+                  <th className="text-left py-2 pr-2">{t("pozor.cat.col.filters")}</th>
+                  <th className="text-right py-2">{t("pozor.cat.col.actions")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <SortableContext items={filtered.map((x) => x.id)} strategy={verticalListSortingStrategy}>
+                <tbody>
+                  {filtered.map((x) => (
+                    <SortableRow
+                      key={x.id}
+                      target={x}
+                      isOwnCatalog={isOwnCatalog}
+                      t={t}
+                      onEdit={openEdit}
+                      onDelete={setConfirmDelete}
+                    />
+                  ))}
+                </tbody>
+              </SortableContext>
+            </table>
+            <DragOverlay>
+              {activeId ? (
+                <div className="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm shadow-lg">
+                  <GripVertical className="h-4 w-4 text-muted-foreground" />
+                  <span className="font-medium">{filtered.find((x) => x.id === activeId)?.name}</span>
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
         </div>
       )}
 
@@ -524,5 +459,73 @@ export function CcdCatalog({
         </AlertDialogContent>
       </AlertDialog>
     </Card>
+  );
+}
+
+function SortableRow({
+  target: x,
+  isOwnCatalog,
+  t,
+  onEdit,
+  onDelete,
+}: {
+  target: CcdTarget;
+  isOwnCatalog: boolean;
+  t: ReturnType<typeof useI18n>["t"];
+  onEdit: (x: CcdTarget) => void;
+  onDelete: (x: CcdTarget) => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: x.id });
+  const style = { transform: CSS.Transform.toString(transform), transition };
+
+  return (
+    <tr
+      ref={setNodeRef}
+      style={style}
+      className={`border-b border-border/50 bg-card ${isDragging ? "opacity-40" : ""}`}
+    >
+      <td className="py-1.5 pl-2">
+        <span
+          {...attributes}
+          {...(isOwnCatalog ? listeners : {})}
+          aria-disabled={!isOwnCatalog}
+          className={
+            isOwnCatalog
+              ? "cursor-grab text-muted-foreground inline-flex touch-none active:cursor-grabbing"
+              : "text-muted-foreground/40 inline-flex cursor-not-allowed touch-none"
+          }
+          title={isOwnCatalog ? t("pozor.cat.drag") : t("pozor.catalog.sharedHint")}
+        >
+          <GripVertical className="h-4 w-4" />
+        </span>
+      </td>
+      <td className="py-1.5 pr-2 font-medium">{x.name}</td>
+      <td className="py-1.5 pr-2 text-muted-foreground">{x.constellation}</td>
+      <td className="py-1.5 pr-2 tabular-nums">{formatHMS(x.ra_hours)}</td>
+      <td className="py-1.5 pr-2 tabular-nums">{formatDMS(x.dec_deg)}</td>
+      <td className="py-1.5 pr-2 tabular-nums">{num(x.epoch_jd)}</td>
+      <td className="py-1.5 pr-2 tabular-nums">{num(x.period_days, 6)}</td>
+      <td className="py-1.5 pr-2 text-muted-foreground">{x.filters ?? "—"}</td>
+      <td className="py-1.5 text-right whitespace-nowrap">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => onEdit(x)}
+          disabled={!isOwnCatalog}
+          title={isOwnCatalog ? t("pozor.cat.edit") : t("pozor.catalog.sharedHint")}
+        >
+          <Pencil className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => onDelete(x)}
+          disabled={!isOwnCatalog}
+          title={isOwnCatalog ? t("pozor.cat.delete") : t("pozor.catalog.sharedHint")}
+        >
+          <Trash2 className="h-4 w-4 text-destructive" />
+        </Button>
+      </td>
+    </tr>
   );
 }

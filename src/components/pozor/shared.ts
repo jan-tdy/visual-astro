@@ -41,6 +41,47 @@ export const EMPTY_TARGET: Omit<CcdTarget, "id"> = {
 export const sortTargets = (items: CcdTarget[]) =>
   [...items].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
 
+/**
+ * Drop `activeId` where `overId` currently sits, within the *displayed* (filtered)
+ * targets — otherwise an active search would let you drop a row next to one you can't
+ * see. Every target in the full catalog then gets a fresh, strictly increasing
+ * sort_order (10, 20, 30…), so a pre-existing duplicate sort_order anywhere in the
+ * catalog (common for older rows that predate per-row ordering) can't turn a drop into
+ * a silent no-op the way a plain swap of just the two dragged rows' values used to.
+ * `full` must already be sorted (see `sortTargets`). Returns only the rows whose
+ * sort_order actually changes, or `[]` if there's nothing to persist.
+ */
+export function computeReorder(
+  full: CcdTarget[],
+  filtered: CcdTarget[],
+  activeId: string,
+  overId: string,
+): { id: string; sort_order: number }[] {
+  if (activeId === overId) return [];
+  const filteredIds = new Set(filtered.map((t) => t.id));
+  const fullIdxOfFiltered: number[] = [];
+  full.forEach((t, i) => {
+    if (filteredIds.has(t.id)) fullIdxOfFiltered.push(i);
+  });
+
+  const activeIdx = filtered.findIndex((t) => t.id === activeId);
+  const overIdx = filtered.findIndex((t) => t.id === overId);
+  if (activeIdx < 0 || overIdx < 0) return [];
+
+  const reorderedFiltered = filtered.slice();
+  const [moved] = reorderedFiltered.splice(activeIdx, 1);
+  reorderedFiltered.splice(overIdx, 0, moved);
+
+  const newFull = full.slice();
+  fullIdxOfFiltered.forEach((fullIdx, i) => {
+    newFull[fullIdx] = reorderedFiltered[i];
+  });
+
+  return newFull
+    .map((t, i) => ({ id: t.id, sort_order: (i + 1) * 10 }))
+    .filter((u) => u.sort_order !== full.find((t) => t.id === u.id)?.sort_order);
+}
+
 /** Load the active CCD catalogue's targets (independent of the visual `stars` table). */
 export function useCcdTargets(catalogId: string) {
   const [targets, setTargets] = useState<CcdTarget[]>([]);
