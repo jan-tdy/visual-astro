@@ -10,7 +10,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ArrowDown, ArrowUp, Download, Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Download, GripVertical, Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { useSubscription } from "@/hooks/useSubscription";
 import { formatDMS, formatHMS } from "@/lib/pozor";
@@ -60,6 +60,8 @@ export function CcdCatalog({
   const [decText, setDecText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<CcdTarget | null>(null);
   const [busy, setBusy] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   /**
    * The active catalog may be the shared default (not owned by this user). Any write
@@ -193,29 +195,56 @@ export function CcdCatalog({
     setConfirmDelete(null);
   };
 
-  const move = async (x: CcdTarget, dir: -1 | 1) => {
-    if (!isOwnCatalog) return;
-    // Swap with the neighbor in the *displayed* (filtered) order, not the full catalog —
-    // otherwise an active search swaps a row with one the user can't see, so the visible
-    // list appears unchanged and the arrows look broken.
-    const idx = filtered.findIndex((s) => s.id === x.id);
-    const otherIdx = idx + dir;
-    if (idx < 0 || otherIdx < 0 || otherIdx >= filtered.length) return;
-    const other = filtered[otherIdx];
-    const { error: err1 } = await supabase
-      .from("ccd_targets")
-      .update({ sort_order: other.sort_order })
-      .eq("id", x.id);
-    if (err1) {
-      toast.error(err1.message);
-      return;
-    }
-    const { error: err2 } = await supabase
-      .from("ccd_targets")
-      .update({ sort_order: x.sort_order })
-      .eq("id", other.id);
-    if (err2) toast.error(err2.message);
+  /**
+   * Drop `activeId` where `overId` currently sits. Reordering happens within the
+   * *displayed* (filtered) rows — otherwise an active search would let you drop a row
+   * next to one you can't see — but every target in the full catalog then gets a fresh,
+   * strictly increasing sort_order (10, 20, 30…). A plain swap of the two dragged rows'
+   * sort_order values used to be a no-op whenever they (or any other pair in the
+   * catalog) already shared a value, which is common for older rows that predate
+   * per-row ordering — the drag would visibly do nothing.
+   */
+  const reorder = async (activeId: string, overId: string) => {
+    if (!isOwnCatalog || activeId === overId) return;
+    const full = sortTargets(targets);
+    const filteredIds = new Set(filtered.map((t) => t.id));
+    const fullIdxOfFiltered: number[] = [];
+    full.forEach((t, i) => {
+      if (filteredIds.has(t.id)) fullIdxOfFiltered.push(i);
+    });
+
+    const activeIdx = filtered.findIndex((t) => t.id === activeId);
+    const overIdx = filtered.findIndex((t) => t.id === overId);
+    if (activeIdx < 0 || overIdx < 0) return;
+
+    const reorderedFiltered = filtered.slice();
+    const [moved] = reorderedFiltered.splice(activeIdx, 1);
+    reorderedFiltered.splice(overIdx, 0, moved);
+
+    const newFull = full.slice();
+    fullIdxOfFiltered.forEach((fullIdx, i) => {
+      newFull[fullIdx] = reorderedFiltered[i];
+    });
+
+    const updates = newFull
+      .map((t, i) => ({ id: t.id, sort_order: (i + 1) * 10 }))
+      .filter((u) => u.sort_order !== full.find((t) => t.id === u.id)?.sort_order);
+    if (!updates.length) return;
+
+    const results = await Promise.all(
+      updates.map((u) => supabase.from("ccd_targets").update({ sort_order: u.sort_order }).eq("id", u.id)),
+    );
+    const firstError = results.find((r) => r.error)?.error;
+    if (firstError) toast.error(firstError.message);
     reload();
+  };
+
+  const handleDrop = (overId: string) => {
+    const activeId = draggingId;
+    setDraggingId(null);
+    setDragOverId(null);
+    if (!activeId) return;
+    reorder(activeId, overId);
   };
 
   const exportJson = () => {
@@ -308,6 +337,7 @@ export function CcdCatalog({
           <table className="w-full text-sm">
             <thead className="text-xs uppercase text-muted-foreground">
               <tr className="border-b border-border">
+                <th className="w-6 py-2" />
                 <th className="text-left py-2 pr-2">{t("pozor.cat.col.name")}</th>
                 <th className="text-left py-2 pr-2">{t("pozor.cat.col.const")}</th>
                 <th className="text-left py-2 pr-2">{t("pozor.cat.col.ra")}</th>
@@ -320,7 +350,45 @@ export function CcdCatalog({
             </thead>
             <tbody>
               {filtered.map((x) => (
-                <tr key={x.id} className="border-b border-border/50">
+                <tr
+                  key={x.id}
+                  className={`border-b border-border/50 ${dragOverId === x.id ? "bg-secondary/40" : ""} ${draggingId === x.id ? "opacity-50" : ""}`}
+                  onDragOver={(e) => {
+                    if (!isOwnCatalog || !draggingId) return;
+                    e.preventDefault();
+                  }}
+                  onDragEnter={() => {
+                    if (!isOwnCatalog || !draggingId || draggingId === x.id) return;
+                    setDragOverId(x.id);
+                  }}
+                  onDrop={(e) => {
+                    if (!isOwnCatalog || !draggingId) return;
+                    e.preventDefault();
+                    handleDrop(x.id);
+                  }}
+                >
+                  <td className="py-1.5 pl-2">
+                    <span
+                      draggable={isOwnCatalog}
+                      onDragStart={(e) => {
+                        setDraggingId(x.id);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", x.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingId(null);
+                        setDragOverId(null);
+                      }}
+                      className={
+                        isOwnCatalog
+                          ? "cursor-grab text-muted-foreground inline-flex active:cursor-grabbing"
+                          : "text-muted-foreground/40 inline-flex cursor-not-allowed"
+                      }
+                      title={isOwnCatalog ? t("pozor.cat.drag") : t("pozor.catalog.sharedHint")}
+                    >
+                      <GripVertical className="h-4 w-4" />
+                    </span>
+                  </td>
                   <td className="py-1.5 pr-2 font-medium">{x.name}</td>
                   <td className="py-1.5 pr-2 text-muted-foreground">{x.constellation}</td>
                   <td className="py-1.5 pr-2 tabular-nums">{formatHMS(x.ra_hours)}</td>
@@ -329,24 +397,6 @@ export function CcdCatalog({
                   <td className="py-1.5 pr-2 tabular-nums">{num(x.period_days, 6)}</td>
                   <td className="py-1.5 pr-2 text-muted-foreground">{x.filters ?? "—"}</td>
                   <td className="py-1.5 text-right whitespace-nowrap">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => move(x, -1)}
-                      disabled={!isOwnCatalog}
-                      title={isOwnCatalog ? t("pozor.cat.up") : t("pozor.catalog.sharedHint")}
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => move(x, 1)}
-                      disabled={!isOwnCatalog}
-                      title={isOwnCatalog ? t("pozor.cat.down") : t("pozor.catalog.sharedHint")}
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"
