@@ -262,6 +262,8 @@ export interface PozorSettings {
   minAltitude: number;
   /** Plotted span of the night charts (see {@link NightRange}). */
   range: NightRange;
+  /** Overlay a marker for the current UT time when it falls inside the chart. */
+  showCurrentTime: boolean;
 }
 
 const NIGHT_ANCHORS: NightAnchor[] = ["sunset", "civil", "nautical", "night"];
@@ -288,12 +290,13 @@ function readSettings(): PozorSettings {
         locationId: typeof p.locationId === "string" ? p.locationId : "",
         minAltitude: Number.isFinite(p.minAltitude) ? p.minAltitude : DEFAULT_MIN_ALTITUDE,
         range: readRange(p.range),
+        showCurrentTime: p.showCurrentTime !== false,
       };
     }
   } catch {
     /* ignore */
   }
-  return { locationId: "", minAltitude: DEFAULT_MIN_ALTITUDE, range: { ...DEFAULT_NIGHT_RANGE } };
+  return { locationId: "", minAltitude: DEFAULT_MIN_ALTITUDE, range: { ...DEFAULT_NIGHT_RANGE }, showCurrentTime: true };
 }
 
 /** Active location id, minimum altitude and chart span, persisted per browser. */
