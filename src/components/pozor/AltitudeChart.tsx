@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CartesianGrid, Line, LineChart, ReferenceArea, ReferenceDot, ReferenceLine,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -9,7 +9,7 @@ import {
   isHlohovecSite, minimaTimesInRange, sampleNight,
   type NightRange, type PozorLocation, type SampleTarget,
 } from "@/lib/pozor";
-import { CURVE_COLORS } from "./shared";
+import { CURVE_COLORS, usePozorSettings } from "./shared";
 
 export interface AltitudeChartTarget {
   id: string;
@@ -84,6 +84,14 @@ export function AltitudeChart({
   compact?: boolean;
 }) {
   const { t } = useI18n();
+  const { settings } = usePozorSettings();
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    if (!settings.showCurrentTime) return;
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [settings.showCurrentTime]);
 
   const { rows, night, twilight, fromDate, toDate } = useMemo(() => {
     const sampleTargets: SampleTarget[] = targets.map((x) => ({
@@ -108,6 +116,11 @@ export function AltitudeChart({
   const minMinutes = (rows[0]?.minutes as number) ?? 0;
   const maxMinutes = (rows[rows.length - 1]?.minutes as number) ?? 0;
   const toMinutes = (d: Date | null): number | null => (d ? (d.getTime() - fromDate.getTime()) / 60000 : null);
+  const currentTimeMinutes = toMinutes(now);
+  const showCurrentTime = settings.showCurrentTime
+    && currentTimeMinutes != null
+    && currentTimeMinutes >= minMinutes
+    && currentTimeMinutes <= maxMinutes;
 
   const darkFrom = toMinutes(night.start);
   const darkTo = toMinutes(night.end);
@@ -294,6 +307,24 @@ export function AltitudeChart({
                 isAnimationActive={false}
               />
             ))}
+            {showCurrentTime && currentTimeMinutes != null && (
+              <ReferenceLine
+                x={currentTimeMinutes}
+                stroke="hsl(330 100% 58%)"
+                strokeDasharray="5 3"
+                strokeWidth={2.5}
+                label={
+                  compact
+                    ? undefined
+                    : {
+                        value: t("pozor.currentTime", { time: formatUT(now) }),
+                        position: "top",
+                        fill: "hsl(330 100% 58%)",
+                        fontSize: 10,
+                      }
+                }
+              />
+            )}
           </LineChart>
         </ResponsiveContainer>
       </div>

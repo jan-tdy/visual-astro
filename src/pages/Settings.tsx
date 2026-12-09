@@ -491,6 +491,19 @@ export default function Settings() {
 
               <div className="flex items-start justify-between gap-4 pt-1 border-t">
                 <div className="space-y-0.5 pt-4">
+                  <Label htmlFor="pozorShowCurrentTime">{t("settings.pozorShowCurrentTime")}</Label>
+                  <p className="text-xs text-muted-foreground">{t("settings.pozorShowCurrentTimeDesc")}</p>
+                </div>
+                <Switch
+                  id="pozorShowCurrentTime"
+                  className="mt-4"
+                  checked={pozor.showCurrentTime}
+                  onCheckedChange={(v) => setPozor({ ...pozor, showCurrentTime: v })}
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 pt-1 border-t">
+                <div className="space-y-0.5 pt-4">
                   <Label htmlFor="pozorActivityLogging">{t("settings.pozorActivityLogging")}</Label>
                   <p className="text-xs text-muted-foreground">{t("settings.pozorActivityLoggingDesc")}</p>
                 </div>
