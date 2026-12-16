@@ -22,7 +22,7 @@ import { dateToJD, filenameDate } from "@/lib/astro";
 import { buildVSNET, buildAAVSO, downloadText, type ExportRow } from "@/lib/exporters";
 import {
   buildStarLookup, matchObjectName, formatPragueTime, formatUtHHMM, formatDuration,
-  pragueDateKey, pragueDateKeyToUtcNoon, type MatchableStar, type StarLookup,
+  pragueDateKeyToUtcNoon, observingNightKey, type MatchableStar, type StarLookup,
 } from "@/lib/japyscope";
 
 type EventStatus = "pending" | "accepted" | "dismissed";
@@ -65,7 +65,7 @@ export default function JapyScope() {
   const [events, setEvents] = useState<TelescopeEvent[]>([]);
   const [stars, setStars] = useState<StarRow[]>([]);
   const [obsCode, setObsCode] = useState("DPV");
-  const [selectedKey, setSelectedKey] = useState<string>(() => pragueDateKey(new Date().toISOString()));
+  const [selectedKey, setSelectedKey] = useState<string>(() => observingNightKey(new Date().toISOString()));
   const [sortMode, setSortMode] = useState<"time" | "catalog">(() => {
     try { return (localStorage.getItem("japyscope_sort") as "time" | "catalog") || "time"; } catch { return "time"; }
   });
@@ -115,7 +115,7 @@ export default function JapyScope() {
   const eventsByDay = useMemo(() => {
     const m = new Map<string, TelescopeEvent[]>();
     for (const e of events) {
-      const key = pragueDateKey(e.started_at);
+      const key = observingNightKey(e.started_at);
       const arr = m.get(key) ?? [];
       arr.push(e);
       m.set(key, arr);

@@ -91,6 +91,19 @@ export function pragueDateKey(iso: string): string {
   return `${p.y}-${p.m}-${p.d}`;
 }
 
+/**
+ * "YYYY-MM-DD" of the observing night an instant belongs to: the UTC date of
+ * the instant minus 12 h. This matches the session convention used by
+ * `applyUtTimeToDate` (a UT time before 12:00 belongs to the *next* calendar
+ * day after the session date), so a whole night that crosses local/UTC
+ * midnight maps to one key -- the evening date -- and exporting that session
+ * reproduces each event's real UTC date.
+ */
+export function observingNightKey(iso: string): string {
+  const t = new Date(iso).getTime() - 12 * 3600 * 1000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
 /** "HH:MM" in UTC — matches the rest of the app's ut_time convention (see SessionEditor). */
 export function formatUtHHMM(iso: string): string {
   const p = partsInZone(iso, "UTC");

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildStarLookup, matchObjectName, formatPragueTime, pragueDateKey, pragueDateKeyToUtcNoon,
-  formatUtHHMM, formatDuration,
+  formatUtHHMM, formatDuration, observingNightKey,
   type MatchableStar,
 } from "./japyscope";
 
@@ -117,5 +117,22 @@ describe("formatDuration", () => {
 
   it("never goes negative for a clock skew where ended_at precedes started_at", () => {
     expect(formatDuration("2026-01-01T00:00:10Z", "2026-01-01T00:00:00Z")).toBe("0 s");
+  });
+});
+
+describe("observingNightKey", () => {
+  it("keeps evening and post-midnight events of one winter night together", () => {
+    expect(observingNightKey("2026-01-15T22:30:00Z")).toBe("2026-01-15"); // 23:30 CET
+    expect(observingNightKey("2026-01-15T23:40:00Z")).toBe("2026-01-15"); // 00:40 CET next day
+    expect(observingNightKey("2026-01-16T00:00:00Z")).toBe("2026-01-15"); // 01:00 CET
+  });
+  it("keeps evening and post-midnight events of one summer night together", () => {
+    expect(observingNightKey("2026-07-15T21:30:00Z")).toBe("2026-07-15"); // 23:30 CEST
+    expect(observingNightKey("2026-07-15T22:40:00Z")).toBe("2026-07-15"); // 00:40 CEST
+    expect(observingNightKey("2026-07-16T01:00:00Z")).toBe("2026-07-15");
+  });
+  it("rolls over at 12:00 UTC like applyUtTimeToDate", () => {
+    expect(observingNightKey("2026-07-16T11:59:00Z")).toBe("2026-07-15");
+    expect(observingNightKey("2026-07-16T12:00:00Z")).toBe("2026-07-16");
   });
 });
