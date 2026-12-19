@@ -19,16 +19,17 @@ export type Database = {
           actor_id: string | null
           created_at: string
           id: string
-          old_data: Json
+          old_data: NonNullable<Json>
           row_id: string
           table_name: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           actor_id?: string | null
           created_at?: string
           id?: string
-          old_data: Json
+          old_data: NonNullable<Json>
           row_id: string
           table_name: string
           user_id?: string | null
@@ -37,7 +38,7 @@ export type Database = {
           actor_id?: string | null
           created_at?: string
           id?: string
-          old_data?: Json
+          old_data?: NonNullable<Json>
           row_id?: string
           table_name?: string
           user_id?: string | null
@@ -54,6 +55,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -91,6 +93,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           catalog_id: string
           constellation?: string
@@ -150,6 +153,7 @@ export type Database = {
           user_id: string
           ut_time: string | null
         }
+        ComputedFields: never
         Insert: {
           a?: string | null
           b?: string | null
@@ -208,6 +212,7 @@ export type Database = {
           used_parts: number[]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at?: string
@@ -235,6 +240,7 @@ export type Database = {
           used_on: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           count?: number
           created_at?: string
@@ -264,6 +270,7 @@ export type Database = {
           seen: boolean
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at: string
@@ -298,6 +305,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           elevation?: number
@@ -329,6 +337,7 @@ export type Database = {
           tab: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -352,13 +361,14 @@ export type Database = {
           enterprise_ai_scans_per_month: number | null
           enterprise_storage_mb: number | null
           fecha_referencia: string
-          milestone_progress: Json
+          milestone_progress: NonNullable<Json>
           obs_code: string
-          open_portal_after_export: Json
-          portal_urls: Json
+          open_portal_after_export: NonNullable<Json>
+          portal_urls: NonNullable<Json>
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           catalog_seeded?: boolean
           created_at?: string
@@ -367,10 +377,10 @@ export type Database = {
           enterprise_ai_scans_per_month?: number | null
           enterprise_storage_mb?: number | null
           fecha_referencia?: string
-          milestone_progress?: Json
+          milestone_progress?: NonNullable<Json>
           obs_code?: string
-          open_portal_after_export?: Json
-          portal_urls?: Json
+          open_portal_after_export?: NonNullable<Json>
+          portal_urls?: NonNullable<Json>
           updated_at?: string
           user_id: string
         }
@@ -382,10 +392,10 @@ export type Database = {
           enterprise_ai_scans_per_month?: number | null
           enterprise_storage_mb?: number | null
           fecha_referencia?: string
-          milestone_progress?: Json
+          milestone_progress?: NonNullable<Json>
           obs_code?: string
-          open_portal_after_export?: Json
-          portal_urls?: Json
+          open_portal_after_export?: NonNullable<Json>
+          portal_urls?: NonNullable<Json>
           updated_at?: string
           user_id?: string
         }
@@ -403,6 +413,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -443,6 +454,7 @@ export type Database = {
           user_id: string
           vsnet_code: string | null
         }
+        ComputedFields: never
         Insert: {
           aavso_code?: string | null
           active?: boolean
@@ -491,6 +503,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           cancel_at_period_end?: boolean | null
           created_at?: string | null
@@ -538,6 +551,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           dec?: string | null
@@ -592,6 +606,7 @@ export type Database = {
           revoked_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           device_name?: string | null
@@ -617,6 +632,7 @@ export type Database = {
           locked_until: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           failed_count?: number
           last_failed_at?: string | null
@@ -641,6 +657,7 @@ export type Database = {
           status: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           code_hash: string
           created_at?: string
