@@ -94,8 +94,8 @@ Deno.serve(async (req) => {
     }));
     const { error: insertErr, count } = await supabase
       .from('telescope_events')
-      .upsert(rows, { onConflict: 'user_id,event_id', ignoreDuplicates: true })
-      .select('id', { count: 'exact' });
+      .upsert(rows, { onConflict: 'user_id,event_id', ignoreDuplicates: true, count: 'exact' })
+      .select('id');
     if (insertErr) {
       console.error('telescope-ingest upsert failed:', insertErr.message);
       return json({ error: 'failed to store events' }, 500);
