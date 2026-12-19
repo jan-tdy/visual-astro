@@ -1,5 +1,6 @@
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { MAX_BATCH_EVENTS, MAX_BODY_BYTES, MAX_REJECTED_REPORTED, partitionEvents } from './validate.ts';
 
 // Receives raw GoTo+tracking events from a paired JapyScope Remote (Pi),
 // authenticated by its device token (not a Visual Astro user session —
@@ -12,6 +13,12 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 // Idempotent: the Pi's offline queue can resend a whole batch after a
 // dropped connection, so a duplicate event_id for the same user is a no-op,
 // not an error.
+//
+// Response (backward compatible: `ok` and `inserted` are unchanged):
+//   { ok: true, inserted, received, rejected_count, rejected: [{event_id, index, reason}] }
+// `rejected` lists events that failed validation (capped); the device should
+// log/drop those and must NOT treat them as delivered. Duplicates of already
+// stored events are not rejections. Size limits answer 413, bad JSON 400.
 
 async function sha256Hex(input: string): Promise<string> {
   const data = new TextEncoder().encode(input);
@@ -19,28 +26,10 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-type IncomingEvent = {
-  event_id: string;
-  object_name: string;
-  started_at: string;
-  ended_at: string;
-  ra?: string | null;
-  dec?: string | null;
-};
-
-function isValidEvent(e: unknown): e is IncomingEvent {
-  if (!e || typeof e !== 'object') return false;
-  const o = e as Record<string, unknown>;
-  if (typeof o.event_id !== 'string' || !UUID_RE.test(o.event_id)) return false;
-  if (typeof o.object_name !== 'string' || !o.object_name.trim()) return false;
-  if (typeof o.started_at !== 'string' || isNaN(new Date(o.started_at).getTime())) return false;
-  if (typeof o.ended_at !== 'string' || isNaN(new Date(o.ended_at).getTime())) return false;
-  if (new Date(o.ended_at).getTime() < new Date(o.started_at).getTime()) return false;
-  if (o.ra !== undefined && o.ra !== null && typeof o.ra !== 'string') return false;
-  if (o.dec !== undefined && o.dec !== null && typeof o.dec !== 'string') return false;
-  return true;
+function json(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
 }
 
 Deno.serve(async (req) => {
@@ -70,13 +59,27 @@ Deno.serve(async (req) => {
       });
     }
 
-    const body = await req.json();
-    const rawEvents = Array.isArray(body) ? body : Array.isArray(body?.events) ? body.events : [body];
-    const events = rawEvents.filter(isValidEvent);
+    const declared = Number(req.headers.get('Content-Length') ?? '0');
+    if (declared > MAX_BODY_BYTES) return json({ error: `request body larger than ${MAX_BODY_BYTES} bytes` }, 413);
+    const text = await req.text();
+    if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
+      return json({ error: `request body larger than ${MAX_BODY_BYTES} bytes` }, 413);
+    }
+    let body: unknown;
+    try { body = JSON.parse(text); } catch { return json({ error: 'request body is not valid JSON' }, 400); }
+    const rawEvents: unknown[] = Array.isArray(body)
+      ? body
+      : Array.isArray((body as { events?: unknown })?.events) ? (body as { events: unknown[] }).events : [body];
+    if (rawEvents.length > MAX_BATCH_EVENTS) {
+      return json({ error: `batch too large: max ${MAX_BATCH_EVENTS} events per request`, received: rawEvents.length }, 413);
+    }
+    const { valid: events, rejected } = partitionEvents(rawEvents);
+    const rejectedOut = rejected.slice(0, MAX_REJECTED_REPORTED);
     if (events.length === 0) {
-      return new Response(JSON.stringify({ error: 'no valid events in request body' }), {
-        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return json({
+        error: 'no valid events in request body', ok: false, inserted: 0,
+        received: rawEvents.length, rejected_count: rejected.length, rejected: rejectedOut,
+      }, 400);
     }
 
     const rows = events.map((e) => ({
@@ -94,9 +97,8 @@ Deno.serve(async (req) => {
       .upsert(rows, { onConflict: 'user_id,event_id', ignoreDuplicates: true })
       .select('id', { count: 'exact' });
     if (insertErr) {
-      return new Response(JSON.stringify({ error: insertErr.message }), {
-        status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      console.error('telescope-ingest upsert failed:', insertErr.message);
+      return json({ error: 'failed to store events' }, 500);
     }
 
     // Opportunistic cleanup of this user's stale pending backlog. Known gap:
@@ -113,12 +115,14 @@ Deno.serve(async (req) => {
       .eq('status', 'pending')
       .lt('created_at', cutoff);
 
-    return new Response(JSON.stringify({ ok: true, inserted: count ?? rows.length }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    // `inserted` counts only newly stored rows (ignored duplicates excluded);
+    // never fall back to rows.length, which would over-report.
+    return json({
+      ok: true, inserted: count ?? 0, received: rawEvents.length,
+      rejected_count: rejected.length, rejected: rejectedOut,
     });
   } catch (e) {
-    return new Response(JSON.stringify({ error: (e as Error).message }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    console.error('telescope-ingest failed:', (e as Error).message);
+    return json({ error: 'internal error' }, 500);
   }
 });
