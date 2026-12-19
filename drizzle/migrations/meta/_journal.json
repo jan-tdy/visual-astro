@@ -22,6 +22,13 @@
       "when": 1792254135445,
       "tag": "0002_revoke_ocr_usage_rpcs_from_clients",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797688473707,
+      "tag": "0003_telescope_pair_init_gate",
+      "breakpoints": true
     }
   ]
 }

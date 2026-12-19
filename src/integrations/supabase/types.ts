@@ -647,6 +647,25 @@ export type Database = {
         }
         Relationships: []
       }
+      telescope_pair_init_attempts: {
+        Row: {
+          attempts: number
+          ip_hash: string
+          window_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts?: number
+          ip_hash: string
+          window_start: string
+        }
+        Update: {
+          attempts?: number
+          ip_hash?: string
+          window_start?: string
+        }
+        Relationships: []
+      }
       telescope_pairing_requests: {
         Row: {
           code_hash: string
@@ -706,6 +725,15 @@ export type Database = {
       record_telescope_pair_claim_failure: {
         Args: { p_user_id: string }
         Returns: undefined
+      }
+      telescope_pair_init_gate: {
+        Args: {
+          p_ip_hash: string
+          p_ip_limit: number
+          p_pending_cap: number
+          p_window_secs: number
+        }
+        Returns: string
       }
       user_storage_bytes: { Args: { _user_id: string }; Returns: number }
       user_storage_limit_bytes: { Args: { _user_id: string }; Returns: number }
