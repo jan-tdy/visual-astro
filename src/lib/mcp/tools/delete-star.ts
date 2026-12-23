@@ -12,6 +12,18 @@ export default defineTool({
   handler: async ({ star_id }, ctx) => {
     if (!ctx.isAuthenticated()) return unauthenticated();
     const supabase = supabaseForUser(ctx);
+
+    // Check if observations still reference this star
+    const { count, error: countError } = await supabase
+      .from("observations")
+      .select("*", { count: "exact", head: true })
+      .eq("star_id", star_id);
+
+    if (countError) return fail(countError.message);
+    if (count && count > 0) {
+      return fail(`Cannot delete star: ${count} observation(s) still reference it.`);
+    }
+
     const { data, error } = await supabase.from("stars").delete().eq("id", star_id).select("id");
     if (error) return fail(error.message);
     if (!data || data.length === 0) return fail("Star not found (or not yours to delete).");
