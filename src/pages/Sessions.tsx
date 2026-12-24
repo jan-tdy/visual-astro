@@ -130,12 +130,13 @@ export default function Sessions() {
   };
 
   const toggleFavorite = async (id: string, current: boolean) => {
-    if (!current) {
-      // Unset previous favorite, then set this one
-      await supabase.from("sessions").update({ is_favorite: false }).eq("is_favorite", true);
+    // Atomic swap in one DB call; null clears the favorite.
+    const { error } = await supabase.rpc("set_favorite_session", { p_id: current ? null : id });
+    if (error) {
+      toast.error(error.message);
+      reload();
+      return;
     }
-    const { error } = await supabase.from("sessions").update({ is_favorite: !current }).eq("id", id);
-    if (error) return toast.error(error.message);
     toast.success(current ? t("sessions.favRemoved") : t("sessions.favAdded"));
     reload();
   };
