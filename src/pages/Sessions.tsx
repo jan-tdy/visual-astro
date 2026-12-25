@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/hooks/useAuth";
 import { AppShell } from "@/components/app/AppShell";
 import { Button } from "@/components/ui/button";
@@ -79,43 +80,71 @@ export default function Sessions() {
       }
       templateId = fav.id;
     }
-    const now = new Date();
-    const { data: created, error } = await supabase
-      .from("sessions")
-      .insert({ user_id: user.id, observed_at_utc: now.toISOString(), jd: dateToJD(now) })
-      .select()
-      .single();
-    if (error) return toast.error(error.message);
-
-    if (templateId) {
-      const [{ data: lastObs }, { data: inactiveStars }] = await Promise.all([
-        supabase
-          .from("observations")
-          .select("star_id, a, pasos_a, pasos_b, b, limit_value, ut_time, note")
-          .eq("session_id", templateId),
-        supabase.from("stars").select("id").eq("active", false),
-      ]);
-      // Skip stars deactivated in the catalog since the template session was
-      // recorded — a new session shouldn't resurrect a blank row for them.
-      const inactiveIds = new Set((inactiveStars ?? []).map((s) => s.id));
-      const carried = (lastObs ?? []).filter((o) => !inactiveIds.has(o.star_id));
-      if (carried.length > 0) {
-        const rows = carried.map((o) => ({
-          ...o,
-          ut_time: null,
-          // The template's note described its own observation (e.g. "OUTBURST");
-          // carrying it onto this unobserved row would mislabel it before anything
-          // new has actually been measured.
-          note: null,
-          session_id: created.id,
-          user_id: user.id,
-        }));
-        for (let i = 0; i < rows.length; i += 100) {
-          await supabase.from("observations").insert(rows.slice(i, i + 100));
-        }
+    let createdId: string | null = null;
+    let confirmedRows = 0;
+    let totalRows = 0;
+    try {
+      let carried: Pick<Tables<"observations">,
+        "star_id" | "a" | "pasos_a" | "pasos_b" | "b" | "limit_value" | "ut_time" | "note" | "row_index"
+      >[] = [];
+      if (templateId) {
+        // Read the template before creating a session so failed reads leave nothing behind.
+        const [observations, inactiveStars] = await Promise.all([
+          supabase
+            .from("observations")
+            .select("star_id, a, pasos_a, pasos_b, b, limit_value, ut_time, note, row_index")
+            .eq("session_id", templateId),
+          supabase.from("stars").select("id").eq("active", false),
+        ]);
+        if (observations.error || inactiveStars.error) throw observations.error ?? inactiveStars.error;
+        if (!observations.data || !inactiveStars.data) throw new Error(t("sessions.createFailed"));
+        // Deactivated stars should not be copied into a new session.
+        const inactiveIds = new Set(inactiveStars.data.map((s) => s.id));
+        carried = observations.data.filter((o) => !inactiveIds.has(o.star_id));
       }
+
+      const now = new Date();
+      const { data: created, error } = await supabase
+        .from("sessions")
+        .insert({ user_id: user.id, observed_at_utc: now.toISOString(), jd: dateToJD(now) })
+        .select()
+        .single();
+      if (error) throw error;
+      if (!created) throw new Error(t("sessions.createFailed"));
+      createdId = created.id;
+
+      const rows = carried.map((o) => ({
+        ...o,
+        ut_time: null,
+        // A template note describes the old observation, not this new one.
+        note: null,
+        session_id: created.id,
+        user_id: user.id,
+      }));
+      totalRows = rows.length;
+      for (let i = 0; i < rows.length; i += 100) {
+        const batch = rows.slice(i, i + 100);
+        const { error: insertError } = await supabase.from("observations").insert(batch);
+        if (insertError) throw insertError;
+        confirmedRows += batch.length;
+      }
+    } catch (error) {
+      if (createdId) {
+        // The session is already visible to other tabs. Keep it so cleanup
+        // cannot delete independently saved observations or a new favorite.
+        const id = createdId;
+        toast.error(t("sessions.copyIncomplete", { confirmed: confirmedRows, total: totalRows }), {
+          action: { label: t("sessions.openIncomplete"), onClick: () => nav(`/session/${id}`) },
+        });
+        reload().catch(() => setLoading(false));
+        return;
+      }
+      const message = error && typeof error === "object" && "message" in error && typeof error.message === "string"
+        ? error.message : undefined;
+      toast.error(t("sessions.createFailed"), message ? { description: message } : undefined);
+      return;
     }
-    nav(`/session/${created.id}`);
+    nav(`/session/${createdId}`);
   };
 
   const remove = async (id: string) => {
