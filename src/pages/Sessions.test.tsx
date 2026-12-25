@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   inactive: vi.fn(),
   insertRows: vi.fn(),
   deleteSession: vi.fn(),
+  list: vi.fn(),
+  translate: vi.fn(),
 }));
 
 vi.mock("react-router-dom", () => ({
@@ -18,7 +20,7 @@ vi.mock("react-router-dom", () => ({
   Link: ({ children, to }: { children: React.ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: mocks.user }) }));
-vi.mock("@/hooks/useI18n", () => ({ useI18n: () => ({ t: (key: string) => key, lang: "en" }) }));
+vi.mock("@/hooks/useI18n", () => ({ useI18n: () => ({ t: mocks.translate, lang: "en" }) }));
 vi.mock("@/hooks/usePrefs", () => ({ getPrefs: () => ({ compLabelThreshold: 0 }) }));
 vi.mock("@/components/app/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("lucide-react", () => ({
@@ -42,9 +44,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
       if (table === "sessions") return {
-        select: () => ({ order: async () => ({ data: [
-          { id: "template", name: "Night", observed_at_utc: "2026-12-01T00:00:00Z", jd: null, is_favorite: true, observations: [] },
-        ], error: null }) }),
+        select: () => ({ order: () => mocks.list() }),
         insert: (value: unknown) => ({ select: () => ({ single: () => mocks.create(value) }) }),
         delete: () => ({ eq: (_key: string, id: string) => mocks.deleteSession(id) }),
       };
@@ -80,6 +80,10 @@ async function clickCreate(button = "sessions.newFromLast") {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.translate.mockImplementation((key: string) => key);
+  mocks.list.mockResolvedValue({ data: [
+    { id: "template", name: "Night", observed_at_utc: "2026-12-01T00:00:00Z", jd: null, is_favorite: true, observations: [] },
+  ], error: null });
   mocks.create.mockResolvedValue({ data: { id: "new" }, error: null });
   mocks.template.mockResolvedValue({ data: [observation("active"), observation("inactive")], error: null });
   mocks.inactive.mockResolvedValue({ data: [{ id: "inactive" }], error: null });
@@ -97,22 +101,38 @@ describe("creating a session from a template", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("stops copying and removes the new session if a later batch fails", async () => {
+  it.each(["returned", "rejected"] as const)("preserves the new session when a batch is %s", async (failure) => {
     mocks.template.mockResolvedValue({ data: Array.from({ length: 201 }, (_, i) => observation(`star-${i}`)), error: null });
-    mocks.insertRows.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: { message: "insert failed" } });
+    mocks.insertRows.mockResolvedValueOnce({ error: null });
+    if (failure === "returned") mocks.insertRows.mockResolvedValueOnce({ error: { message: "insert failed" } });
+    else mocks.insertRows.mockRejectedValueOnce(new Error("offline"));
     await clickCreate();
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(
+      "sessions.copyIncomplete",
+      expect.objectContaining({ action: expect.objectContaining({ label: "sessions.openIncomplete", onClick: expect.any(Function) }) }),
+    ));
+    expect(mocks.translate).toHaveBeenCalledWith("sessions.copyIncomplete", { confirmed: 100, total: 201 });
     expect(mocks.insertRows).toHaveBeenCalledTimes(2);
-    expect(mocks.deleteSession).toHaveBeenCalledWith("new");
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
   });
 
-  it("warns if the incomplete session could not be removed", async () => {
-    mocks.insertRows.mockResolvedValue({ error: { message: "insert failed" } });
-    mocks.deleteSession.mockResolvedValue({ error: { message: "delete failed" } });
-    await clickCreate();
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("sessions.copyCleanupFailed"));
+  it("keeps the recovery action available if refreshing the list fails", async () => {
+    mocks.insertRows.mockRejectedValue(new Error("offline"));
+    mocks.list.mockResolvedValueOnce({ data: [
+      { id: "template", name: "Night", observed_at_utc: "2026-12-01T00:00:00Z", jd: null, is_favorite: true, observations: [] },
+    ], error: null }).mockRejectedValueOnce(new Error("offline"));
+    await clickCreate("sessions.newFromFavorite");
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(
+      "sessions.copyIncomplete",
+      expect.objectContaining({ action: expect.objectContaining({ label: "sessions.openIncomplete" }) }),
+    ));
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
+    const options = mocks.toastError.mock.calls[0]?.[1] as { action: { onClick: () => void } };
+    options.action.onClick();
+    expect(mocks.navigate).toHaveBeenCalledWith("/session/new");
   });
 
   it("handles a rejected template read without creating a session", async () => {
@@ -120,15 +140,6 @@ describe("creating a session from a template", () => {
     await clickCreate();
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
     expect(mocks.create).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-  });
-
-  it("cleans up after a rejected batch and reports a rejected cleanup", async () => {
-    mocks.insertRows.mockRejectedValue(new Error("offline"));
-    mocks.deleteSession.mockRejectedValue(new Error("offline"));
-    await clickCreate("sessions.newFromFavorite");
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("sessions.copyCleanupFailed"));
-    expect(mocks.deleteSession).toHaveBeenCalledWith("new");
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 

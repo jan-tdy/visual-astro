@@ -81,6 +81,8 @@ export default function Sessions() {
       templateId = fav.id;
     }
     let createdId: string | null = null;
+    let confirmedRows = 0;
+    let totalRows = 0;
     try {
       let carried: Pick<Tables<"observations">,
         "star_id" | "a" | "pasos_a" | "pasos_b" | "b" | "limit_value" | "ut_time" | "note" | "row_index"
@@ -119,20 +121,23 @@ export default function Sessions() {
         session_id: created.id,
         user_id: user.id,
       }));
+      totalRows = rows.length;
       for (let i = 0; i < rows.length; i += 100) {
-        const { error: insertError } = await supabase.from("observations").insert(rows.slice(i, i + 100));
+        const batch = rows.slice(i, i + 100);
+        const { error: insertError } = await supabase.from("observations").insert(batch);
         if (insertError) throw insertError;
+        confirmedRows += batch.length;
       }
     } catch (error) {
       if (createdId) {
-        // Deleting the new session also removes any batches already copied.
-        try {
-          const { error: cleanupError } = await supabase.from("sessions").delete().eq("id", createdId);
-          if (cleanupError) throw cleanupError;
-        } catch {
-          toast.error(t("sessions.copyCleanupFailed"));
-          return;
-        }
+        // The session is already visible to other tabs. Keep it so cleanup
+        // cannot delete independently saved observations or a new favorite.
+        const id = createdId;
+        toast.error(t("sessions.copyIncomplete", { confirmed: confirmedRows, total: totalRows }), {
+          action: { label: t("sessions.openIncomplete"), onClick: () => nav(`/session/${id}`) },
+        });
+        reload().catch(() => setLoading(false));
+        return;
       }
       const message = error && typeof error === "object" && "message" in error && typeof error.message === "string"
         ? error.message : undefined;
