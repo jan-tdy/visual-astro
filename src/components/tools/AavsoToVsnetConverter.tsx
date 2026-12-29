@@ -11,11 +11,31 @@ import { useI18n } from "@/hooks/useI18n";
 import { parseAAVSO, buildVSNETFromAAVSO, buildThreeColFromAAVSO } from "@/lib/sips";
 import { StarLookupWarning, useCatalogAutoFill } from "@/lib/tools/catalogLookup";
 
+/** One VSNET-code input per STARID, each auto-filled from the catalog (hook per star, hence a component). */
+function StarCodeField({ starId, value, onChange }: { starId: string; value: string; onChange: (v: string) => void }) {
+  const { t } = useI18n();
+  const status = useCatalogAutoFill(starId, "vsnet_code", value, onChange);
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={`aavso-vsnet-code-${starId}`}>
+        {t("tools.starVSNET")} — <span className="font-mono">{starId}</span>
+      </Label>
+      <Input
+        id={`aavso-vsnet-code-${starId}`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={t("tools.starVSNET.ph")}
+      />
+      <StarLookupWarning status={status} />
+    </div>
+  );
+}
+
 export function AavsoToVsnetConverter() {
   const { prefs } = usePrefs();
   const { t } = useI18n();
   const [aavsoInput, setAavsoInput] = useState("");
-  const [aavsoVsnetCode, setAavsoVsnetCode] = useState("");
+  const [aavsoVsnetCodes, setAavsoVsnetCodes] = useState<Record<string, string>>({});
 
   const aavsoParsed = useMemo(
     () => parseAAVSO(aavsoInput, { badLine: (n) => t("tools.aavso.error.badLine", { line: n }) }),
@@ -23,14 +43,12 @@ export function AavsoToVsnetConverter() {
   );
   const aavsoStarCode = aavsoParsed.rows[0]?.starCode ?? "";
   const aavsoObsCode = aavsoParsed.obsCode ?? "";
-  // A single VSNET star code gets applied to every row on export, so a file mixing
-  // observations of more than one star would silently mislabel everything but the
-  // first star. Detect that and block the download rather than exporting bad data.
-  const aavsoHasMixedStars = useMemo(
-    () => new Set(aavsoParsed.rows.map((r) => r.starCode)).size > 1,
+  // Files may hold several stars: each STARID gets its own VSNET code, applied per row on export.
+  const aavsoStarIds = useMemo(
+    () => Array.from(new Set(aavsoParsed.rows.map((r) => r.starCode))),
     [aavsoParsed],
   );
-  const aavsoVsnetStatus = useCatalogAutoFill(aavsoStarCode, "vsnet_code", aavsoVsnetCode, setAavsoVsnetCode);
+  const aavsoMissingCode = aavsoStarIds.some((id) => !aavsoVsnetCodes[id]?.trim());
 
   const handleAavsoFile = async (f: File | null) => {
     if (!f) return;
@@ -51,10 +69,10 @@ export function AavsoToVsnetConverter() {
   };
 
   const dlAavsoToVsnet = () => {
-    if (!aavsoVsnetCode.trim() || !aavsoObsCode.trim()) return;
-    if (aavsoParsed.rows.length === 0 || aavsoHasMixedStars) return;
-    const text = buildVSNETFromAAVSO(aavsoParsed.rows, aavsoVsnetCode, aavsoObsCode);
-    const name = `${(aavsoVsnetCode || "vsnet").trim()}.txt`;
+    if (!aavsoObsCode.trim() || aavsoMissingCode) return;
+    if (aavsoParsed.rows.length === 0) return;
+    const text = buildVSNETFromAAVSO(aavsoParsed.rows, aavsoVsnetCodes, aavsoObsCode);
+    const name = `${(aavsoStarIds.length === 1 ? aavsoVsnetCodes[aavsoStarIds[0]] : "vsnet").trim()}.txt`;
     downloadText(name, text);
     openPortal("vsnet");
   };
@@ -98,7 +116,7 @@ export function AavsoToVsnetConverter() {
 
         {(aavsoStarCode || aavsoObsCode || aavsoParsed.rows.length > 0) && (
           <div className="text-xs text-muted-foreground space-y-0.5">
-            {aavsoStarCode && <div>{t("tools.aavso.parsed.star")}: <span className="font-mono">{aavsoStarCode}</span></div>}
+            {aavsoStarIds.length > 0 && <div>{t("tools.aavso.parsed.star")}: <span className="font-mono">{aavsoStarIds.join(", ")}</span></div>}
             {aavsoObsCode && <div>{t("tools.aavso.parsed.obs")}: <span className="font-mono">{aavsoObsCode}</span></div>}
             <div>{t("tools.parsed.count")}: <span className="font-mono">{aavsoParsed.rows.length}</span></div>
           </div>
@@ -113,25 +131,19 @@ export function AavsoToVsnetConverter() {
           </div>
         )}
 
-        {aavsoHasMixedStars && (
-          <p className="text-xs text-destructive font-semibold">{t("tools.aavso.error.mixedStars")}</p>
-        )}
-
-        <div className="space-y-1">
-          <Label htmlFor="aavso-vsnet-code">{t("tools.starVSNET")}</Label>
-          <Input
-            id="aavso-vsnet-code"
-            value={aavsoVsnetCode}
-            onChange={(e) => setAavsoVsnetCode(e.target.value)}
-            placeholder={t("tools.starVSNET.ph")}
+        {aavsoStarIds.map((id) => (
+          <StarCodeField
+            key={id}
+            starId={id}
+            value={aavsoVsnetCodes[id] ?? ""}
+            onChange={(v) => setAavsoVsnetCodes((prev) => ({ ...prev, [id]: v }))}
           />
-          <StarLookupWarning status={aavsoVsnetStatus} />
-        </div>
+        ))}
 
         <div className="flex flex-wrap gap-2 pt-2">
           <Button
             onClick={dlAavsoToVsnet}
-            disabled={aavsoParsed.rows.length === 0 || !aavsoVsnetCode.trim() || !aavsoObsCode.trim() || aavsoHasMixedStars}
+            disabled={aavsoParsed.rows.length === 0 || aavsoMissingCode || !aavsoObsCode.trim()}
           >
             {t("tools.download.vsnet")}
           </Button>

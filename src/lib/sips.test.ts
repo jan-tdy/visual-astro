@@ -153,3 +153,32 @@ describe("buildThreeColFromAAVSO", () => {
     ]);
   });
 });
+
+describe("AAVSO Visual (non-extended) and multi-star files", () => {
+  const visual = [
+    "#TYPE=Visual",
+    "#OBSCODE=DPV",
+    "#DELIM=,",
+    "#DATE=JD",
+    "#OBSTYPE=Visual",
+    "RZ CAS,2461204.398287,9.8,,,000,001,X1,",
+    "SS CYG,2461205.412001,<11.5,,,000,001,X2,",
+  ].join("\n");
+
+  it("parses Visual rows (no MERR/FILTER columns) for several stars", () => {
+    const { rows, errors } = parseAAVSO(visual);
+    expect(errors).toEqual([]);
+    expect(rows.map((r) => r.starCode)).toEqual(["RZ CAS", "SS CYG"]);
+    expect(rows[1].fainterThan).toBe(true);
+  });
+
+  it("builds VSNET with a per-star code map and no filter column for Visual rows", () => {
+    const { rows, obsCode } = parseAAVSO(visual);
+    const out = buildVSNETFromAAVSO(rows, { "RZ CAS": "RZCAS", "SS CYG": "SSCYG" }, obsCode ?? "");
+    const lines = out.trim().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0].startsWith("RZCAS   ")).toBe(true);
+    expect(lines[1].startsWith("SSCYG   ")).toBe(true);
+    expect(lines[0].trimEnd().endsWith("DPV")).toBe(true);
+  });
+});
