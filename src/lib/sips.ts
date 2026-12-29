@@ -267,6 +267,8 @@ export interface AavsoRow {
    *  uncertainty, not a measured zero. */
   err: number | null;
   filter: string | null;
+  /** true for AAVSO Visual (non-extended) rows, which carry no filter column. */
+  visual?: boolean;
 }
 
 export interface AavsoParsed {
@@ -287,6 +289,8 @@ export function parseAAVSO(
   const rows: AavsoRow[] = [];
   const errors: string[] = [];
   let obsCode: string | null = null;
+  let visual = false;
+  let delim = ",";
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, i) => {
     const line = raw.trim();
@@ -294,11 +298,20 @@ export function parseAAVSO(
     if (line.startsWith("#")) {
       const mObs = line.match(/^#OBSCODE\s*=\s*(.+?)\s*$/i);
       if (mObs) obsCode = mObs[1].trim();
+      const mType = line.match(/^#TYPE\s*=\s*(.+?)\s*$/i);
+      if (mType) visual = mType[1].trim().toLowerCase() === "visual";
+      const mDelim = line.match(/^#DELIM\s*=\s*(.+?)\s*$/i);
+      if (mDelim) {
+        const d = mDelim[1].trim().toLowerCase();
+        delim = d === "tab" || d === "\\t" ? "\t" : d === "space" ? " " : d === "comma" ? "," : d[0] ?? ",";
+      }
       return;
     }
-    const parts = line.split(",");
-    if (parts.length < 5) { errors.push(msgs.badLine(i + 1)); return; }
-    const [starCode, jdToken, magToken, errToken, filterToken] = parts;
+    // Visual (non-extended) rows: STARID,DATE,MAGNITUDE,COMMENTCODE,COMMENTS,... —
+    // no MERR/FILTER columns, so only the first three fields are required.
+    const parts = line.split(delim);
+    if (parts.length < (visual ? 3 : 5)) { errors.push(msgs.badLine(i + 1)); return; }
+    const [starCode, jdToken, magToken, errToken = "na", filterToken] = visual ? [parts[0], parts[1], parts[2]] : parts;
     const jd = parseFloat(jdToken);
     const fainterThan = magToken.trim().startsWith("<");
     const mag = parseFloat(fainterThan ? magToken.trim().slice(1) : magToken);
@@ -312,20 +325,29 @@ export function parseAAVSO(
       fainterThan,
       err: errParsed !== null && Number.isFinite(errParsed) ? errParsed : null,
       filter: filterToken?.trim() || null,
+      ...(visual ? { visual: true } : {}),
     });
   });
   return { rows, obsCode, errors };
 }
 
-export function buildVSNETFromAAVSO(rows: AavsoRow[], starCode: string, obsCode: string): string {
-  const code = starCode.trim().padEnd(8, " ");
+/** `starCode` is either one VSNET code for every row, or a map from the AAVSO STARID
+ *  to its VSNET code (for files with several stars). Rows without a code are skipped. */
+export function buildVSNETFromAAVSO(
+  rows: AavsoRow[],
+  starCode: string | Record<string, string>,
+  obsCode: string,
+): string {
   const obs = obsCode.trim();
   const out: string[] = [];
   for (const r of rows) {
+    const raw = typeof starCode === "string" ? starCode : starCode[r.starCode];
+    if (!raw || !raw.trim()) continue;
+    const code = raw.trim().padEnd(8, " ");
     const dateStr = vsnetDateFromJD(r.jd);
     const magToken = (r.fainterThan ? "<" : "") + r.mag.toFixed(4);
     const magStr = magToken.padStart(7, " ");
-    out.push(`${code} ${dateStr} ${magStr} ${obs} ${vsnetFilter(r.filter)}`);
+    out.push(`${code} ${dateStr} ${magStr} ${obs}${r.visual ? "" : ` ${vsnetFilter(r.filter)}`}`);
   }
   return out.join("\n") + (out.length ? "\n" : "");
 }
