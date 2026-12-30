@@ -10,6 +10,8 @@ import { usePrefs } from "@/hooks/usePrefs";
 import { useI18n } from "@/hooks/useI18n";
 import { parseAAVSO, buildVSNETFromAAVSO, buildThreeColFromAAVSO } from "@/lib/sips";
 import { StarLookupWarning, useCatalogAutoFill } from "@/lib/tools/catalogLookup";
+import { exportGate } from "@/lib/tools/exportGate";
+import { ExportGateNotice } from "./ExportGateNotice";
 
 /** One VSNET-code input per STARID, each auto-filled from the catalog (hook per star, hence a component). */
 function StarCodeField({ starId, value, onChange }: { starId: string; value: string; onChange: (v: string) => void }) {
@@ -36,6 +38,7 @@ export function AavsoToVsnetConverter() {
   const { t } = useI18n();
   const [aavsoInput, setAavsoInput] = useState("");
   const [aavsoVsnetCodes, setAavsoVsnetCodes] = useState<Record<string, string>>({});
+  const [force, setForce] = useState(false);
 
   const aavsoParsed = useMemo(
     () => parseAAVSO(aavsoInput, { badLine: (n) => t("tools.aavso.error.badLine", { line: n }) }),
@@ -49,6 +52,11 @@ export function AavsoToVsnetConverter() {
     [aavsoParsed],
   );
   const aavsoMissingCode = aavsoStarIds.some((id) => !aavsoVsnetCodes[id]?.trim());
+  const gate = exportGate({
+    rowCount: aavsoParsed.rows.length,
+    starCodeMissing: aavsoMissingCode,
+    obsCodeMissing: !aavsoObsCode.trim(),
+  });
 
   const handleAavsoFile = async (f: File | null) => {
     if (!f) return;
@@ -69,8 +77,7 @@ export function AavsoToVsnetConverter() {
   };
 
   const dlAavsoToVsnet = () => {
-    if (!aavsoObsCode.trim() || aavsoMissingCode) return;
-    if (aavsoParsed.rows.length === 0) return;
+    if (gate.isDisabled(force)) return;
     const text = buildVSNETFromAAVSO(aavsoParsed.rows, aavsoVsnetCodes, aavsoObsCode);
     const name = `${(aavsoStarIds.length === 1 ? aavsoVsnetCodes[aavsoStarIds[0]] : "vsnet").trim()}.txt`;
     downloadText(name, text);
@@ -143,7 +150,7 @@ export function AavsoToVsnetConverter() {
         <div className="flex flex-wrap gap-2 pt-2">
           <Button
             onClick={dlAavsoToVsnet}
-            disabled={aavsoParsed.rows.length === 0 || aavsoMissingCode || !aavsoObsCode.trim()}
+            disabled={gate.isDisabled(force)}
           >
             {t("tools.download.vsnet")}
           </Button>
@@ -155,6 +162,8 @@ export function AavsoToVsnetConverter() {
             {t("tools.download.ascii3")}
           </Button>
         </div>
+
+        <ExportGateNotice gate={gate} force={force} onForceChange={setForce} idPrefix="aavso-vsnet" />
 
         <p className="text-xs text-muted-foreground">
           {t("tools.portal.info")}{" "}
