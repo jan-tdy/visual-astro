@@ -10,6 +10,8 @@ import { usePrefs } from "@/hooks/usePrefs";
 import { useI18n } from "@/hooks/useI18n";
 import { parseSIPS, buildVSNETFromSIPS, buildAAVSOFromSIPS, aavsoFilter } from "@/lib/sips";
 import { ChartLookupWarning, useCatalogAutoFill } from "@/lib/tools/catalogLookup";
+import { exportGate } from "@/lib/tools/exportGate";
+import { ExportGateNotice } from "./ExportGateNotice";
 
 export function SipsConverter() {
   const { prefs } = usePrefs();
@@ -19,6 +21,7 @@ export function SipsConverter() {
   const [aavsoCode, setAavsoCode] = useState("");
   const [obsCode, setObsCode] = useState("");
   const [chartId, setChartId] = useState("");
+  const [force, setForce] = useState(false);
 
   const chartStatus = useCatalogAutoFill(aavsoCode, "chart_id", chartId, setChartId);
 
@@ -30,6 +33,12 @@ export function SipsConverter() {
       }),
     [input, t],
   );
+
+  const vsnetGate = exportGate({
+    rowCount: parsed.rows.length,
+    starCodeMissing: !starCode.trim(),
+    obsCodeMissing: !obsCode.trim(),
+  });
 
   const handleFile = async (f: File | null) => {
     if (!f) return;
@@ -50,8 +59,7 @@ export function SipsConverter() {
   };
 
   const dlVSNET = () => {
-    if (!starCode.trim() || !obsCode.trim()) return;
-    if (parsed.rows.length === 0) return;
+    if (vsnetGate.isDisabled(force)) return;
     const text = buildVSNETFromSIPS(parsed.rows, starCode, obsCode, parsed.filter);
     const name = `${(starCode || "vsnet").trim()}.txt`;
     downloadText(name, text);
@@ -138,7 +146,7 @@ export function SipsConverter() {
         <div className="flex flex-wrap gap-2 pt-2">
           <Button
             onClick={dlVSNET}
-            disabled={parsed.rows.length === 0 || !starCode.trim() || !obsCode.trim()}
+            disabled={vsnetGate.isDisabled(force)}
           >
             {t("tools.download.vsnet")}
           </Button>
@@ -150,6 +158,8 @@ export function SipsConverter() {
             {t("tools.download.aavso")}
           </Button>
         </div>
+
+        <ExportGateNotice gate={vsnetGate} force={force} onForceChange={setForce} idPrefix="sips-vsnet" />
 
         <p className="text-xs text-muted-foreground">
           {t("tools.portal.info")}{" "}

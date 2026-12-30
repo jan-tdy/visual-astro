@@ -10,6 +10,8 @@ import { usePrefs } from "@/hooks/usePrefs";
 import { useI18n } from "@/hooks/useI18n";
 import { parseSIPS, buildVSNETFromSIPS, buildAAVSOFromSIPS } from "@/lib/sips";
 import { ChartLookupWarning, useCatalogAutoFill } from "@/lib/tools/catalogLookup";
+import { exportGate } from "@/lib/tools/exportGate";
+import { ExportGateNotice } from "./ExportGateNotice";
 
 export function Ascii3Converter() {
   const { prefs } = usePrefs();
@@ -20,6 +22,7 @@ export function Ascii3Converter() {
   const [ascii3ObsCode, setAscii3ObsCode] = useState("");
   const [ascii3ChartId, setAscii3ChartId] = useState("");
   const [ascii3Filter, setAscii3Filter] = useState("");
+  const [force, setForce] = useState(false);
 
   const ascii3ChartStatus = useCatalogAutoFill(ascii3AavsoCode, "chart_id", ascii3ChartId, setAscii3ChartId);
 
@@ -31,6 +34,12 @@ export function Ascii3Converter() {
       }),
     [ascii3Input, t],
   );
+
+  const vsnetGate = exportGate({
+    rowCount: ascii3Parsed.rows.length,
+    starCodeMissing: !ascii3StarCode.trim(),
+    obsCodeMissing: !ascii3ObsCode.trim(),
+  });
 
   const handleAscii3File = async (f: File | null) => {
     if (!f) return;
@@ -60,8 +69,7 @@ export function Ascii3Converter() {
   };
 
   const dlAscii3ToVsnet = () => {
-    if (!ascii3StarCode.trim() || !ascii3ObsCode.trim()) return;
-    if (ascii3Parsed.rows.length === 0) return;
+    if (vsnetGate.isDisabled(force)) return;
     const text = buildVSNETFromSIPS(ascii3Parsed.rows, ascii3StarCode, ascii3ObsCode, ascii3Filter || null);
     const name = `${(ascii3StarCode || "vsnet").trim()}.txt`;
     downloadText(name, text);
@@ -141,7 +149,7 @@ export function Ascii3Converter() {
         <div className="flex flex-wrap gap-2 pt-2">
           <Button
             onClick={dlAscii3ToVsnet}
-            disabled={ascii3Parsed.rows.length === 0 || !ascii3StarCode.trim() || !ascii3ObsCode.trim()}
+            disabled={vsnetGate.isDisabled(force)}
           >
             {t("tools.download.vsnet")}
           </Button>
@@ -153,6 +161,8 @@ export function Ascii3Converter() {
             {t("tools.download.aavso")}
           </Button>
         </div>
+
+        <ExportGateNotice gate={vsnetGate} force={force} onForceChange={setForce} idPrefix="ascii3-vsnet" />
 
         <p className="text-xs text-muted-foreground">
           {t("tools.portal.info")}{" "}
