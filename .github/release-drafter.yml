@@ -36,7 +36,7 @@ categories:
 exclude-labels:
   - skip-changelog
 
-change-template: '- $TITLE (#$NUMBER) @$AUTHOR'
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS'
 change-title-escapes: '\<*_&'
 
 version-resolver:
