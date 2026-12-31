@@ -269,12 +269,28 @@ export interface AavsoRow {
   filter: string | null;
   /** true for AAVSO Visual (non-extended) rows, which carry no filter column. */
   visual?: boolean;
+  /** Per-row observer code, only present in column-header (CSV) files. */
+  obsCode?: string;
 }
 
 export interface AavsoParsed {
   rows: AavsoRow[];
   obsCode: string | null;
   errors: string[];
+}
+
+/** AAVSO band names used by column-header (CSV) files, mapped to the short filter codes. */
+const AAVSO_BAND_NAMES: Record<string, string> = {
+  "TRI-COLOR GREEN": "TG", "TRI-COLOR BLUE": "TB", "TRI-COLOR RED": "TR",
+  "JOHNSON U": "U", "JOHNSON B": "B", "JOHNSON V": "V",
+  "COUSINS R": "R", "COUSINS I": "I",
+};
+
+/** Column names of a `#,target,auid,jd,mag,...` header line, or null if the line is not one.
+ *  Data rows have no counterpart for the leading `#` cell, so it is dropped. */
+function csvColumns(line: string): string[] | null {
+  const cols = line.replace(/^#\s*,?/, "").split(",").map((c) => c.trim().toLowerCase());
+  return ["target", "jd", "mag"].every((c) => cols.includes(c)) ? cols : null;
 }
 
 /** Parse an AAVSO Extended-format file (as produced by {@link buildAAVSOFromSIPS} /
@@ -291,11 +307,14 @@ export function parseAAVSO(
   let obsCode: string | null = null;
   let visual = false;
   let delim = ",";
+  let columns: string[] | null = null;
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, i) => {
     const line = raw.trim();
     if (!line) return;
     if (line.startsWith("#")) {
+      const header = csvColumns(line);
+      if (header) { columns = header; return; }
       const mObs = line.match(/^#OBSCODE\s*=\s*(.+?)\s*$/i);
       if (mObs) obsCode = mObs[1].trim();
       const mType = line.match(/^#TYPE\s*=\s*(.+?)\s*$/i);
@@ -305,6 +324,34 @@ export function parseAAVSO(
         const d = mDelim[1].trim().toLowerCase();
         delim = d === "tab" || d === "\\t" ? "\t" : d === "space" ? " " : d === "comma" ? "," : d[0] ?? ",";
       }
+      return;
+    }
+    if (columns) {
+      const cells = line.split(",");
+      const cell = (name: string) => cells[columns!.indexOf(name)]?.trim() ?? "";
+      const starCode = cell("target");
+      const jd = Number(cell("jd"));
+      const magToken = cell("mag");
+      const mag = Number(magToken.replace(/^</, ""));
+      // Number("") is 0, so empty cells have to be rejected explicitly.
+      if (!starCode || !cell("jd") || !magToken || !Number.isFinite(jd) || !Number.isFinite(mag)) {
+        errors.push(msgs.badLine(i + 1));
+        return;
+      }
+      const uncertainty = parseFloat(cell("uncertainty"));
+      const band = cell("band");
+      const observer = cell("observer");
+      const isVisual = /^vis(\.|ual)?$/i.test(band);
+      rows.push({
+        starCode,
+        jd,
+        mag,
+        fainterThan: magToken.startsWith("<") || /^(true|1)$/i.test(cell("fainterthan")),
+        err: Number.isFinite(uncertainty) ? uncertainty : null,
+        filter: isVisual ? null : AAVSO_BAND_NAMES[band.toUpperCase()] ?? (band || null),
+        ...(isVisual ? { visual: true } : {}),
+        ...(observer ? { obsCode: observer } : {}),
+      });
       return;
     }
     // Visual (non-extended) rows: STARID,DATE,MAGNITUDE,COMMENTCODE,COMMENTS,... —
@@ -328,6 +375,10 @@ export function parseAAVSO(
       ...(visual ? { visual: true } : {}),
     });
   });
+  if (!obsCode) {
+    const observers = new Set(rows.map((r) => r.obsCode).filter(Boolean));
+    if (observers.size > 0) obsCode = Array.from(observers).join(", ");
+  }
   return { rows, obsCode, errors };
 }
 
@@ -347,7 +398,7 @@ export function buildVSNETFromAAVSO(
     const dateStr = vsnetDateFromJD(r.jd);
     const magToken = (r.fainterThan ? "<" : "") + r.mag.toFixed(4);
     const magStr = magToken.padStart(7, " ");
-    out.push(`${code} ${dateStr} ${magStr} ${obs}${r.visual ? "" : ` ${vsnetFilter(r.filter)}`}`);
+    out.push(`${code} ${dateStr} ${magStr} ${r.obsCode ?? obs}${r.visual ? "" : ` ${vsnetFilter(r.filter)}`}`);
   }
   return out.join("\n") + (out.length ? "\n" : "");
 }
