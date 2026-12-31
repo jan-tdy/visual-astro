@@ -107,6 +107,20 @@ describe("parseAAVSO", () => {
     expect(rows[1]).toMatchObject({ starCode: "DODRA", mag: 11.5, err: null, fainterThan: true });
   });
 
+  it("reads a column-header CSV by column name", () => {
+    const csv = [
+      "#,target,auid,jd,mag,uncertainty,fainterthan,band,type,observer,airmass",
+      "BL Lac,000-BCP-832,2461399.355673,13.387,0.033,False,Tri-Color Green,CCD,DPV,1.5084",
+      "OJ 287,000-BBQ-026,2461399.54103,14.617,,True,Tri-Color Green,CCD,DPV,1.1852",
+    ].join("\n");
+    const { rows, obsCode, errors } = parseAAVSO(csv);
+    expect(errors).toEqual([]);
+    expect(obsCode).toBe("DPV");
+    expect(rows[0]).toMatchObject({ starCode: "BL Lac", jd: 2461399.355673, mag: 13.387, err: 0.033, filter: "TG", fainterThan: false });
+    expect(rows[1]).toMatchObject({ starCode: "OJ 287", mag: 14.617, err: null, fainterThan: true });
+    expect(buildVSNETFromAAVSO(rows, { "BL Lac": "LACBL" }, "")).toMatch(/^LACBL {4}\d{8}\.\d{3} 13\.3870 DPV TG\n$/);
+  });
+
   it("reports an error for a row with too few fields", () => {
     const { rows, errors } = parseAAVSO("DODRA,2461204.398287,9.8234");
     expect(rows).toHaveLength(0);
