@@ -706,10 +706,6 @@ export type Database = {
         Args: { _used_on: string; _user_id: string }
         Returns: undefined
       }
-      set_favorite_session: {
-        Args: { p_id: string | null }
-        Returns: undefined
-      }
       delete_unobserved_stars: {
         Args: { p_star_ids: string[] }
         Returns: string[]
@@ -730,6 +726,7 @@ export type Database = {
         Args: { p_user_id: string }
         Returns: undefined
       }
+      set_favorite_session: { Args: { p_id: string }; Returns: undefined }
       telescope_pair_init_gate: {
         Args: {
           p_ip_hash: string
