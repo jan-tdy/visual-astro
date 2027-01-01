@@ -3500,7 +3500,8 @@ var add_observation_default = defineTool9({
       starId = matches[0].id;
       resolvedName = matches[0].name;
     }
-    const { data: last } = await supabase.from("observations").select("row_index").eq("session_id", session_id).order("row_index", { ascending: false }).limit(1);
+    const { data: last, error: lastErr } = await supabase.from("observations").select("row_index").eq("session_id", session_id).eq("star_id", starId).order("row_index", { ascending: false }).limit(1);
+    if (lastErr) return fail(lastErr.message);
     const rowIndex = (last?.[0]?.row_index ?? -1) + 1;
     const { data, error } = await supabase.from("observations").insert({
       session_id,
