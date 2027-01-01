@@ -60,12 +60,15 @@ export default defineTool({
       starId = matches[0].id;
       resolvedName = matches[0].name;
     }
-    const { data: last } = await supabase
+    // row_index is per (session, star): 0 is the star's main row, 1+ are its extra rows.
+    const { data: last, error: lastErr } = await supabase
       .from("observations")
       .select("row_index")
       .eq("session_id", session_id)
+      .eq("star_id", starId)
       .order("row_index", { ascending: false })
       .limit(1);
+    if (lastErr) return fail(lastErr.message);
     const rowIndex = (last?.[0]?.row_index ?? -1) + 1;
     const { data, error } = await supabase
       .from("observations")
