@@ -315,13 +315,15 @@ export function parseAAVSO(
     if (line.startsWith("#")) {
       const header = csvColumns(line);
       if (header) { columns = header; return; }
-      const mObs = line.match(/^#OBSCODE\s*=\s*(.+?)\s*$/i);
+      // Spreadsheet exports pad every header line with trailing commas (e.g. "#OBSCODE=DPV,,,,").
+      const hdr = line.replace(/[,\s]+$/, "");
+      const mObs = hdr.match(/^#OBSCODE\s*=\s*(.+?)\s*$/i);
       if (mObs) obsCode = mObs[1].trim();
-      const mType = line.match(/^#TYPE\s*=\s*(.+?)\s*$/i);
+      const mType = hdr.match(/^#TYPE\s*=\s*(.+?)\s*$/i);
       if (mType) visual = mType[1].trim().toLowerCase() === "visual";
       const mDelim = line.match(/^#DELIM\s*=\s*(.+?)\s*$/i);
       if (mDelim) {
-        const d = mDelim[1].trim().toLowerCase();
+        const d = mDelim[1].trim().toLowerCase().replace(/,+$/, "") || ",";
         delim = d === "tab" || d === "\\t" ? "\t" : d === "space" ? " " : d === "comma" ? "," : d[0] ?? ",";
       }
       return;

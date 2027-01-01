@@ -94,6 +94,22 @@ describe("parseAAVSO", () => {
     "DODRA,2461205.412001,<11.5,na,V,NO,STD,ENSEMBLE,na,na,na,na,na,X12345,na",
   ].join("\n");
 
+  it("ignores trailing commas padding the # header lines (spreadsheet export)", () => {
+    const pad = ",,,,,,,,,,,,,,";
+    const text = [
+      `#TYPE=Extended${pad}`,
+      `#OBSCODE=DPV${pad}`,
+      `#DELIM=${pad}`,
+      `#DATE=JD${pad}`,
+      "V838 Mon,2461406.425740,13.344,0.056,TG,NO,STD,ENSEMBLE,na,na,na,na,na,na,na",
+    ].join("\n");
+    const res = parseAAVSO(text);
+    expect(res.obsCode).toBe("DPV");
+    expect(res.errors).toEqual([]);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].mag).toBeCloseTo(13.344);
+  });
+
   it("extracts the observer code from the #OBSCODE header", () => {
     const { obsCode } = parseAAVSO(sample);
     expect(obsCode).toBe("DPV");
