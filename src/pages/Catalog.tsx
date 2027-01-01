@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllRows } from "@/lib/supabaseFetchAll";
+import { deleteStarIfUnobserved } from "@/lib/deleteStar";
 import { AppShell } from "@/components/app/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -123,9 +124,12 @@ export default function Catalog() {
   };
 
   const remove = async (id: string) => {
-    const { error } = await supabase.from("stars").delete().eq("id", id);
-    if (error) toast.error(error.message);
-    else { toast.success(t("catalog.toast.deleted")); reload(); }
+    // Never a plain DELETE: observations.star_id cascades, so that would silently
+    // wipe every observation of this star in all sessions.
+    const result = await deleteStarIfUnobserved(supabase, id);
+    if (result === "deleted") { toast.success(t("catalog.toast.deleted")); reload(); }
+    else if (result === "has_observations") toast.error(t("catalog.toast.hasObservations"));
+    else toast.error(result.error);
   };
 
   const saveEdit = async (s: Star) => {
